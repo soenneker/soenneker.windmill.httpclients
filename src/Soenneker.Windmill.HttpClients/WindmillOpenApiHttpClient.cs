@@ -16,9 +16,9 @@ public sealed class WindmillOpenApiHttpClient : IWindmillOpenApiHttpClient
 {
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
-    private readonly string _cacheKey = $"{nameof(WindmillOpenApiHttpClient)}-{Guid.NewGuid():N}";
+    private readonly string _cacheKey = CreateCacheKey();
 
-    private const string _prodBaseUrl = "https://app.windmill.dev/api/";
+    private static readonly Uri _prodBaseAddress = new("https://app.windmill.dev/api/");
 
     public WindmillOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration config)
     {
@@ -28,22 +28,30 @@ public sealed class WindmillOpenApiHttpClient : IWindmillOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(_cacheKey, (config: _config, baseUrl: _config["Windmill:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_cacheKey, _config, static config =>
         {
-            string token = state.config["Windmill:Token"] ?? state.config.GetStringStrict("Windmill:ApiKey");
-            string authHeaderName = state.config["Windmill:AuthHeaderName"] ?? "Authorization";
-            string authHeaderValueTemplate = state.config["Windmill:AuthHeaderValueTemplate"] ?? "Bearer {token}";
-            string authHeaderValue = authHeaderValueTemplate.Replace("{token}", token, StringComparison.Ordinal);
+            string? baseUrl = config["Windmill:ClientBaseUrl"];
+            string token = config["Windmill:Token"] ?? config.GetStringStrict("Windmill:ApiKey");
+            string authHeaderName = config["Windmill:AuthHeaderName"] ?? "Authorization";
+            string? template = config["Windmill:AuthHeaderValueTemplate"];
+            string authHeaderValue = template is null ? "Bearer " + token : template.Replace("{token}", token, StringComparison.Ordinal);
 
             return new HttpClientOptions
             {
-                BaseAddress = new Uri(state.baseUrl),
+                BaseAddress = baseUrl is null ? _prodBaseAddress : new Uri(baseUrl),
                 DefaultRequestHeaders = new Dictionary<string, string>
                 {
                     {authHeaderName, authHeaderValue},
                 }
             };
         }, cancellationToken);
+    }
+
+    private static string CreateCacheKey()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Guid.NewGuid().TryWriteBytes(bytes);
+        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
     }
 
     public void Dispose()
